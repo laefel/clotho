@@ -183,7 +183,7 @@ export function Home({ tree, tab, onNewSeed }: { tree: TreeResponse; tab: 'activ
       <div className="home-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <span className="eyebrow">Exploring</span>
-          <h1 className="poster-title">THREADS</h1>
+          <h1 className="poster-title">CLOTHO</h1>
           <span style={{ fontSize: 14, color: 'var(--muted)' }}>
             {seeds.length} {seeds.length === 1 ? 'seed' : 'seeds'} · {live.length} active · {proposed.length} proposed
             {maxLevel > 1 ? ` · up to ${maxLevel} levels deep` : ''}
