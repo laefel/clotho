@@ -49,12 +49,12 @@ The demo runs the real app and agent loop against a simulated Spotify (a fake ph
 
 1. Create a project from this GitHub repo. Railway builds the `Dockerfile` (see `railway.json`).
 2. **Add a volume** mounted at `/data`. The SQLite database lives at `/data/clotho.db`. Keep the service at **one replica**, since SQLite is a single file.
-3. Generate a public domain (Settings → Networking). `APP_URL` defaults to `https://$RAILWAY_PUBLIC_DOMAIN`, which Railway sets for you.
+3. Generate a public domain (Settings → Networking) targeting port 3000, and set `PORT=3000`. `APP_URL` defaults to `https://$RAILWAY_PUBLIC_DOMAIN`, which Railway sets for you.
 4. Set variables: `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SESSION_SECRET`, `LLM_PROVIDER`, `LLM_API_KEY` (plus `LLM_MODEL` for providers other than Anthropic).
 5. In the Spotify dashboard, add `https://<your-domain>/auth/callback` as a redirect URI.
 6. On your phone, open the site and use **Add to Home Screen**. It runs full-screen like an app.
 
-The healthcheck is at `/healthz`. Jobs that were running during a redeploy are requeued at startup.
+Set the healthcheck path to `/healthz`. Jobs that were running during a redeploy are requeued at startup.
 
 ## Model providers
 

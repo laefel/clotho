@@ -15,7 +15,6 @@ WORKDIR /app
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
-# SQLite lives on a mounted volume at /data (see README).
-VOLUME ["/data"]
+# SQLite lives on a volume mounted at /data (a Railway volume; see README).
 EXPOSE 3000
 CMD ["node", "dist/server/index.js"]
