@@ -11,6 +11,7 @@ import { JobQueue } from './jobs/queue.js';
 import { createProviderFromSettings } from './llm/index.js';
 import { SkipTracker } from './player/tracker.js';
 import { SpotifyClient } from './spotify/client.js';
+import { LibrarySync } from './spotify/library.js';
 
 function main() {
   let config;
@@ -63,6 +64,7 @@ function main() {
     actions: new Actions(repo),
     spotifyFor,
     tracker: new SkipTracker(repo, config.skipDetection),
+    library: new LibrarySync(repo, spotifyFor, { enabled: config.saveLikesToSpotify }),
     webDir: resolve(here, '../web'),
   });
 

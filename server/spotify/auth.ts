@@ -6,7 +6,16 @@ export const SPOTIFY_SCOPES = [
   'user-read-currently-playing',
   'playlist-modify-private',
   'playlist-read-private',
+  'user-library-modify',
+  'user-library-read',
 ];
+
+/** Scopes from SPOTIFY_SCOPES that a stored grant is missing (empty if unknown). */
+export function missingScopes(granted: string | undefined | null): string[] {
+  if (!granted) return [];
+  const have = new Set(granted.split(/\s+/));
+  return SPOTIFY_SCOPES.filter((s) => !have.has(s));
+}
 
 const ACCOUNTS = 'https://accounts.spotify.com';
 

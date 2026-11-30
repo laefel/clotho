@@ -165,8 +165,8 @@ export class Repo {
 
   saveTokens(userId: number, tokens: TokenSet): void {
     this.db
-      .prepare('UPDATE users SET access_token = ?, refresh_token = ?, token_expires_at = ? WHERE id = ?')
-      .run(tokens.accessToken, tokens.refreshToken, tokens.expiresAt, userId);
+      .prepare('UPDATE users SET access_token = ?, refresh_token = ?, token_expires_at = ?, scopes = COALESCE(?, scopes) WHERE id = ?')
+      .run(tokens.accessToken, tokens.refreshToken, tokens.expiresAt, tokens.scope ?? null, userId);
   }
 
   // Threads ------------------------------------------------------------------
@@ -556,6 +556,21 @@ export class Repo {
       .prepare('SELECT value FROM ratings WHERE user_id = ? AND round_id = ? AND track_id = ?')
       .get(userId, roundId, trackId) as { value: RatingValue } | undefined;
     return r?.value ?? null;
+  }
+
+  getTrackUri(trackId: string): string | undefined {
+    return (this.db.prepare('SELECT uri FROM tracks WHERE id = ?').get(trackId) as { uri: string } | undefined)?.uri;
+  }
+
+  // Liked Songs ----------------------------------------------------------------
+
+  recordLibrarySave(userId: number, trackId: string): void {
+    this.db.prepare('INSERT OR IGNORE INTO library_saves (user_id, track_id, created_at) VALUES (?, ?, ?)').run(userId, trackId, now());
+  }
+
+  /** Forgets a save; returns true if Clotho had saved it. */
+  takeLibrarySave(userId: number, trackId: string): boolean {
+    return this.db.prepare('DELETE FROM library_saves WHERE user_id = ? AND track_id = ?').run(userId, trackId).changes > 0;
   }
 
   // Notes --------------------------------------------------------------------

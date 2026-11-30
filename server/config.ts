@@ -44,6 +44,7 @@ const EnvSchema = z.object({
   ROUND_SIZE: int(12),
   SEED_SIZE: int(20),
   SKIP_DETECTION: bool,
+  SAVE_LIKES_TO_SPOTIFY: bool,
   SKIP_THRESHOLD_SECONDS: int(30),
   JOB_CONCURRENCY: int(2),
 });
@@ -82,6 +83,8 @@ export interface AppConfig {
     thresholdMs: number;
   };
   jobConcurrency: number;
+  /** Mirror 👍 into the user's Spotify Liked Songs. */
+  saveLikesToSpotify: boolean;
 }
 
 export class ConfigError extends Error {}
@@ -162,5 +165,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       thresholdMs: e.SKIP_THRESHOLD_SECONDS * 1000,
     },
     jobConcurrency: Math.max(1, e.JOB_CONCURRENCY),
+    saveLikesToSpotify: e.SAVE_LIKES_TO_SPOTIFY ?? true,
   };
 }

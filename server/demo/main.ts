@@ -15,6 +15,8 @@ import { Repo } from '../db/repo.js';
 import { createApp } from '../http/app.js';
 import { JobQueue } from '../jobs/queue.js';
 import { SkipTracker } from '../player/tracker.js';
+import { LibrarySync } from '../spotify/library.js';
+import { SPOTIFY_SCOPES } from '../spotify/auth.js';
 import { DemoLLM, DemoSpotify } from './fakes.js';
 import { plantDemoTree } from './seed.js';
 
@@ -33,7 +35,12 @@ const config = loadConfig({
 
 const repo = new Repo(openDatabase(':memory:'));
 const spotify = new DemoSpotify();
-const user = repo.upsertUser('demo', 'Demo listener', { accessToken: 'demo', refreshToken: 'demo', expiresAt: Date.now() + 10 * 365 * 86_400_000 });
+const user = repo.upsertUser('demo', 'Demo listener', {
+  accessToken: 'demo',
+  refreshToken: 'demo',
+  expiresAt: Date.now() + 10 * 365 * 86_400_000,
+  scope: SPOTIFY_SCOPES.join(' '),
+});
 plantDemoTree(repo, spotify, user.id);
 
 const curator = new Curator({ repo, llm: new DemoLLM(() => repo.suggestedSet(user.id).keys), spotifyFor: () => spotify, roundSize: 8, seedSize: 10 });
@@ -50,6 +57,7 @@ const app = createApp({
   actions: new Actions(repo),
   spotifyFor: () => spotify,
   tracker: new SkipTracker(repo, config.skipDetection),
+  library: new LibrarySync(repo, () => spotify, { enabled: true }),
   webDir: resolve(here, '../../dist/web'),
   devLoginUserId: user.id,
 });

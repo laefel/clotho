@@ -42,6 +42,8 @@ export interface ThreadSummary {
 export interface MeDTO {
   id: number;
   displayName: string;
+  /** The Spotify grant predates permissions the app now uses; signing in again fixes it. */
+  needsReconnect: boolean;
 }
 
 export interface TreeResponse {

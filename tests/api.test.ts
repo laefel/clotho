@@ -6,6 +6,8 @@ import { openDatabase } from '../server/db/index.js';
 import { Repo } from '../server/db/repo.js';
 import { createApp } from '../server/http/app.js';
 import { SkipTracker } from '../server/player/tracker.js';
+import { SPOTIFY_SCOPES } from '../server/spotify/auth.js';
+import { LibrarySync } from '../server/spotify/library.js';
 import { catalogTrack, FakeSpotify } from './fakes.js';
 
 const config = loadConfig({
@@ -21,7 +23,7 @@ const config = loadConfig({
 const spotifyAccountsFetch = (async (url: string | URL | Request) => {
   const u = String(url);
   if (u.endsWith('/api/token')) {
-    return new Response(JSON.stringify({ access_token: 'acc', refresh_token: 'ref', expires_in: 3600, scope: 'x' }));
+    return new Response(JSON.stringify({ access_token: 'acc', refresh_token: 'ref', expires_in: 3600, scope: SPOTIFY_SCOPES.join(' ') }));
   }
   if (u.endsWith('/v1/me')) return new Response(JSON.stringify({ id: 'listener', display_name: 'Lis' }));
   return new Response('nope', { status: 404 });
@@ -32,8 +34,9 @@ function setup() {
   const tracks = [catalogTrack('Los Mirlos', 'Sonido Amazonico'), catalogTrack('Ranil', 'Marlenita'), catalogTrack('Ranil', 'Vuelo a Saturno')];
   const spotify = new FakeSpotify(tracks);
   const tracker = new SkipTracker(repo, { enabled: true, thresholdMs: 30_000 });
-  const app = createApp({ config, repo, actions: new Actions(repo), spotifyFor: () => spotify, tracker, fetchImpl: spotifyAccountsFetch });
-  return { repo, spotify, app, tracks, tracker };
+  const library = new LibrarySync(repo, () => spotify, { enabled: true, log: () => {} });
+  const app = createApp({ config, repo, actions: new Actions(repo), spotifyFor: () => spotify, tracker, library, fetchImpl: spotifyAccountsFetch });
+  return { repo, spotify, app, tracks, tracker, library };
 }
 
 function cookieJar() {
@@ -199,3 +202,62 @@ describe('skip tracker', () => {
     expect(repo.getRating(user.id, round.id, tracks[0]!.id)).toBeNull();
   });
 });
+
+describe('Liked Songs sync', () => {
+  async function ready() {
+    const env = setup();
+    const jar = await signIn(env.app);
+    const headers = { cookie: jar.header(), 'x-clotho': '1', 'content-type': 'application/json' };
+    const user = env.repo.getUserBySpotifyId('listener')!;
+    const seed = env.repo.createThread({ userId: user.id, parentId: null, name: 'S', kind: 'Seed', status: 'seed' });
+    const round = env.repo.createRound(seed.id, 'seed');
+    env.repo.setRoundTracks(round.id, env.tracks.map((t) => ({ track: t, why: '' })));
+    const rate = async (i: number, value: 'up' | 'down' | null) => {
+      const res = await env.app.request('/api/ratings', { method: 'POST', headers, body: JSON.stringify({ roundId: round.id, trackId: env.tracks[i]!.id, value }) });
+      expect(res.status).toBe(200);
+      await env.library.flush();
+    };
+    return { ...env, user, headers, rate };
+  }
+
+  it('saves a liked song and removes it again when un-liked', async () => {
+    const { spotify, tracks, rate } = await ready();
+    await rate(0, 'up');
+    expect(spotify.library.has(tracks[0]!.uri)).toBe(true);
+    await rate(0, 'down');
+    expect(spotify.library.has(tracks[0]!.uri)).toBe(false);
+    expect(spotify.libraryCalls).toEqual([`save ${tracks[0]!.uri}`, `remove ${tracks[0]!.uri}`]);
+  });
+
+  it('never removes a song that was in Liked Songs before Clotho', async () => {
+    const { spotify, tracks, rate } = await ready();
+    spotify.library.add(tracks[1]!.uri);
+    await rate(1, 'up');
+    await rate(1, null);
+    expect(spotify.library.has(tracks[1]!.uri)).toBe(true);
+    expect(spotify.libraryCalls).toEqual([]);
+  });
+
+  it('saves but never removes when Spotify cannot say what was already saved', async () => {
+    const { spotify, tracks, rate } = await ready();
+    spotify.containsFails = true;
+    await rate(2, 'up');
+    await rate(2, null);
+    expect(spotify.libraryCalls).toEqual([`save ${tracks[2]!.uri}`]);
+  });
+
+  it('asks older sign-ins to reconnect and leaves the library alone until then', async () => {
+    const { spotify, repo, user, headers, rate } = await ready();
+    repo.saveTokens(user.id, { ...repo.getUser(user.id)!.tokens, scope: 'user-read-playback-state playlist-modify-private' });
+    const me = (await (await setupApp(repo, spotify).request('/api/me', { headers })).json()) as { needsReconnect: boolean };
+    expect(me.needsReconnect).toBe(true);
+    await rate(0, 'up');
+    expect(spotify.libraryCalls).toEqual([]);
+  });
+});
+
+function setupApp(repo: Repo, spotify: InstanceType<typeof import('./fakes.js').FakeSpotify>) {
+  const tracker = new SkipTracker(repo, { enabled: true, thresholdMs: 30_000 });
+  const library = new LibrarySync(repo, () => spotify, { enabled: true, log: () => {} });
+  return createApp({ config, repo, actions: new Actions(repo), spotifyFor: () => spotify, tracker, library });
+}

@@ -99,6 +99,21 @@ export class DemoSpotify implements SpotifyApi {
     this.index = Math.max(0, this.index - 1);
     this.startedAt = this.pausedAt ?? Date.now();
   }
+
+  /** The demo's pretend Liked Songs. */
+  readonly library = new Set<string>();
+
+  async saveToLibrary(uris: string[]) {
+    for (const u of uris) this.library.add(u);
+  }
+
+  async removeFromLibrary(uris: string[]) {
+    for (const u of uris) this.library.delete(u);
+  }
+
+  async libraryContains(uris: string[]) {
+    return uris.map((u) => this.library.has(u));
+  }
 }
 
 /**

@@ -51,6 +51,10 @@ export interface SpotifyApi {
   pause(): Promise<void>;
   next(): Promise<void>;
   previous(): Promise<void>;
+  /** Liked Songs: save, remove, and check (max 40 URIs per call). */
+  saveToLibrary(uris: string[]): Promise<void>;
+  removeFromLibrary(uris: string[]): Promise<void>;
+  libraryContains(uris: string[]): Promise<boolean[]>;
 }
 
 export class SpotifyError extends Error {

@@ -23,6 +23,7 @@ The web app is a remote for the Spotify app on your phone. It shows the threads 
 - **Nothing repeats.** Every track ever suggested to you is remembered, by Spotify ID and by a normalised artist/title key.
 - **Ratings come from taps and skips.** A tap is a rating. Skipping a track in its first 30 s while the app is open counts as a soft pass, and never overrides a tap.
 - **Notes pass down the tree.** A note on *Chicha* ("more organ, less polish") steers every thread below it.
+- **Likes land in your Liked Songs.** A 👍 also saves the song to Spotify's Liked Songs. Un-liking removes it only if Clotho was the one that added it; songs you'd liked before are never touched. Turn this off with `SAVE_LIKES_TO_SPOTIFY=false`.
 - **Each round becomes a private Spotify playlist** named like `Clotho · Chicha › Amazonian originals · R2`. Playback, lock-screen and car controls all work through Spotify itself.
 - **Branches need evidence.** From a seed, a direction with 2+ likes starts as a thread, and one with a single like is proposed. Deeper in the tree, a branch is proposed only when 2+ liked tracks share something more specific. When you follow a branch, its parent goes *quiet* so the active list stays short.
 
@@ -150,5 +151,4 @@ Clotho targets the Web API as it stands after Spotify's February 2026 Developmen
 ## Known gaps
 
 - Skip detection only works while the app is open, because it watches playback by polling.
-- Liked tracks aren't saved to your Spotify library yet.
 - Single user per Spotify account, with no sharing of trees between users.

@@ -189,6 +189,28 @@ export class SpotifyClient implements SpotifyApi {
   async previous(): Promise<void> {
     await this.request('POST', '/me/player/previous');
   }
+
+  async saveToLibrary(uris: string[]): Promise<void> {
+    for (let i = 0; i < uris.length; i += 40) {
+      await this.request('PUT', '/me/library', undefined, { uris: uris.slice(i, i + 40).join(',') });
+    }
+  }
+
+  async removeFromLibrary(uris: string[]): Promise<void> {
+    for (let i = 0; i < uris.length; i += 40) {
+      await this.request('DELETE', '/me/library', undefined, { uris: uris.slice(i, i + 40).join(',') });
+    }
+  }
+
+  async libraryContains(uris: string[]): Promise<boolean[]> {
+    const out: boolean[] = [];
+    for (let i = 0; i < uris.length; i += 40) {
+      const chunk = uris.slice(i, i + 40);
+      const data = await this.request<boolean[]>('GET', '/me/library/contains', undefined, { uris: chunk.join(',') });
+      out.push(...(Array.isArray(data) ? data : chunk.map(() => false)));
+    }
+    return out;
+  }
 }
 
 function mapDevice(d: { id: string | null; name: string; type: string; is_active: boolean; is_restricted: boolean }): SpotifyDevice {

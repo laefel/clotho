@@ -112,6 +112,15 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX jobs_status ON jobs(status, id);
   `,
+  // 2: songs Clotho saved to the user's Liked Songs (so un-liking only removes those).
+  `
+  CREATE TABLE library_saves (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    track_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, track_id)
+  );
+  `,
 ];
 
 export function migrate(db: DB): void {

@@ -72,6 +72,28 @@ export class FakeSpotify implements SpotifyApi {
   async pause() {}
   async next() {}
   async previous() {}
+
+  library = new Set<string>();
+  libraryCalls: string[] = [];
+  containsFails = false;
+
+  async saveToLibrary(uris: string[]) {
+    this.libraryCalls.push(`save ${uris.join(',')}`);
+    for (const u of uris) this.library.add(u);
+  }
+
+  async removeFromLibrary(uris: string[]) {
+    this.libraryCalls.push(`remove ${uris.join(',')}`);
+    for (const u of uris) this.library.delete(u);
+  }
+
+  async libraryContains(uris: string[]) {
+    if (this.containsFails) {
+      const { SpotifyError } = await import('../server/spotify/types.js');
+      throw new SpotifyError('Forbidden', 403);
+    }
+    return uris.map((u) => this.library.has(u));
+  }
 }
 
 type Script = (request: CompletionRequest, lastUserMessage: string) => unknown;

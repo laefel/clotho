@@ -10,7 +10,8 @@ import type { AppConfig } from '../config.js';
 import { ActionError, type Actions } from '../curator/actions.js';
 import type { Repo, User } from '../db/repo.js';
 import type { SkipTracker } from '../player/tracker.js';
-import { buildAuthorizeUrl, exchangeCode, fetchProfile } from '../spotify/auth.js';
+import { buildAuthorizeUrl, exchangeCode, fetchProfile, missingScopes } from '../spotify/auth.js';
+import type { LibrarySync } from '../spotify/library.js';
 import { SpotifyError, type SpotifyApi, type SpotifyDevice } from '../spotify/types.js';
 
 export interface AppDeps {
@@ -19,6 +20,7 @@ export interface AppDeps {
   actions: Actions;
   spotifyFor(userId: number): SpotifyApi;
   tracker: SkipTracker;
+  library: LibrarySync;
   /** Built web app (dist/web); omitted in development and tests. */
   webDir?: string;
   fetchImpl?: typeof fetch;
@@ -107,14 +109,17 @@ export function createApp(deps: AppDeps): Hono<Env> {
     await next();
   });
 
-  api.get('/me', (c) => {
-    const u = c.get('user');
-    return c.json({ id: u.id, displayName: u.displayName });
+  const me = (u: User) => ({
+    id: u.id,
+    displayName: u.displayName,
+    needsReconnect: config.saveLikesToSpotify && missingScopes(u.tokens.scope).length > 0,
   });
+
+  api.get('/me', (c) => c.json(me(c.get('user'))));
 
   api.get('/tree', (c) => {
     const u = c.get('user');
-    const body: TreeResponse = { user: { id: u.id, displayName: u.displayName }, threads: repo.summarizeThreads(u.id) };
+    const body: TreeResponse = { user: me(u), threads: repo.summarizeThreads(u.id) };
     return c.json(body);
   });
 
@@ -168,7 +173,10 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const round = repo.getRound(roundId);
     const thread = round ? repo.getUserThread(u.id, round.threadId) : undefined;
     if (!round || !thread || !repo.roundHasTrack(roundId, trackId)) throw new ActionError('Track not found in that round', 404, 'not_found');
+    const previous = repo.getRating(u.id, roundId, trackId);
     repo.setRating(u.id, roundId, trackId, value, 'tap');
+    // Mirror into Spotify Liked Songs in the background; the tap shouldn't wait on Spotify.
+    void deps.library.onRatingChange(u.id, trackId, previous, value);
     return c.json({ ok: true });
   });
 

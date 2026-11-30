@@ -194,6 +194,16 @@ export function Home({ tree, tab, onNewSeed }: { tree: TreeResponse; tab: 'activ
         </button>
       </div>
 
+      {tree.user.needsReconnect && (
+        <div className="card" style={{ background: 'var(--yellow)', borderColor: 'var(--ink)' }} role="status">
+          <span style={{ fontWeight: 700 }}>Reconnect Spotify to save your likes</span>
+          <span style={{ fontSize: 14 }}>Clotho can now add every 👍 to your Liked Songs. Spotify needs you to approve that once.</span>
+          <a className="btn btn-primary" href="/auth/login" style={{ alignSelf: 'flex-start' }}>
+            Reconnect Spotify
+          </a>
+        </div>
+      )}
+
       <div className="tabs">
         <button aria-pressed={tab === 'active'} onClick={() => go('#/')}>
           Active
