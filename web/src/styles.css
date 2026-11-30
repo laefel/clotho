@@ -837,3 +837,94 @@ textarea {
   height: 44px;
   border-radius: 10px;
 }
+
+/* Experiment ------------------------------------------------------------------ */
+
+.arm-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 380px) {
+  .arm-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.range {
+  position: relative;
+  height: 14px;
+  border-radius: 7px;
+  background: #f0f0f0;
+}
+
+.range-band {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  border-radius: 4px;
+  opacity: 0.35;
+}
+
+.range-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: var(--ink);
+}
+
+.stat-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stat-list div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.stat-list dt {
+  color: var(--faint);
+}
+
+.stat-list dd {
+  margin: 0;
+  font-weight: 700;
+  text-align: right;
+}
+
+.round-compare {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.hbar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hbar-track {
+  flex: 1;
+  height: 10px;
+  border-radius: 5px;
+  background: #f0f0f0;
+  overflow: hidden;
+}
+
+.hbar {
+  display: block;
+  height: 100%;
+  border-radius: 5px;
+}

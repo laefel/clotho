@@ -43,7 +43,16 @@ const user = repo.upsertUser('demo', 'Demo listener', {
 });
 plantDemoTree(repo, spotify, user.id);
 
-const curator = new Curator({ repo, llm: new DemoLLM(() => repo.suggestedSet(user.id).keys), spotifyFor: () => spotify, roundSize: 8, seedSize: 10 });
+const curator = new Curator({
+  repo,
+  llm: new DemoLLM(() => repo.suggestedSet(user.id).keys),
+  spotifyFor: () => spotify,
+  roundSize: 8,
+  seedSize: 10,
+  experimentMode: 'ab',
+  // No network in the demo: pretend lookups found a few connections.
+  leadsFor: async () => ({ text: 'Leads from music databases (demo):\n- (offline demo; no real lookups)', count: 3 }),
+});
 const queue = new JobQueue(
   repo,
   { build_round: (j) => curator.buildRound(Number(j.payload.roundId)), grow: (j) => curator.grow(Number(j.payload.threadId)) },

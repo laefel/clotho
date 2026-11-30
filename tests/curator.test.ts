@@ -249,3 +249,85 @@ describe('curator flow', () => {
     expect(ctx).toContain('Los Mirlos — La Danza de los Mirlos');
   });
 });
+
+describe('leads experiment in the curator', () => {
+  it('adds leads only for the leads group, records stats, and hands back real titles for misses', async () => {
+    const repo = new Repo(openDatabase(':memory:'));
+    const spotify = new FakeSpotify(catalog);
+    const prompts: string[] = [];
+    const llm = new ScriptedLLM((req, last) => {
+      prompts.push(last);
+      if (last.includes("couldn't be used")) return { tracks: [pick('Ranil', 'Marlenita'), pick('Ranil', 'Mi querido Ucayali')] };
+      if (last.includes('This thread: B')) {
+        return {
+          summary: 's',
+          tracks: [
+            pick("Los Wembler's de Iquitos", 'Un silbido amoroso'),
+            pick('Ranil', 'Vuelo a Saturno'),
+            pick('Los Mirlos', 'Tómalo y dámelo'),
+            pick('Juaneco y su Combo', 'Me robaron mi runa mula'),
+          ],
+        };
+      }
+      return {
+        summary: 's',
+        tracks: [
+          pick('Ranil', 'La Tucturucta del Amor'), // garbled title for a real artist
+          pick("Los Wembler's de Iquitos", 'Lamento del yacuruna'),
+          pick('Los Mirlos', 'El milagro verde'),
+          pick('Totally Fake', 'Imaginary'),
+        ],
+      };
+    });
+    const leadCalls: number[] = [];
+    const curator = new Curator({
+      repo,
+      llm,
+      spotifyFor: () => spotify,
+      roundSize: 4,
+      seedSize: 8,
+      log: () => {},
+      experimentMode: 'ab',
+      leadsFor: async (t) => {
+        leadCalls.push(t.id);
+        return { text: 'LEADS-MARKER: label Producciones Llerena', count: 7 };
+      },
+    });
+    const user = repo.upsertUser('u', 'U', { accessToken: 'a', refreshToken: 'r', expiresAt: Date.now() + 3_600_000 });
+    const seed = repo.createThread({ userId: user.id, parentId: null, name: 'Cumbia', kind: 'Seed', status: 'seed' });
+    const withLeads = repo.createThread({ userId: user.id, parentId: seed.id, name: 'A', kind: 'Era', status: 'active', variant: 'leads' });
+    const without = repo.createThread({ userId: user.id, parentId: seed.id, name: 'B', kind: 'Era', status: 'active', variant: 'control' });
+
+    const r1 = repo.createRound(withLeads.id, 'first');
+    await curator.buildRound(r1.id);
+    expect(prompts[0]).toContain('LEADS-MARKER');
+    // The miss comes back with the titles Spotify does have for that artist.
+    const replacement = prompts.find((p) => p.includes("couldn't be used"))!;
+    expect(replacement).toMatch(/Ranil — La Tucturucta del Amor \(not found on Spotify; this artist's titles Spotify does have include: .*"La Tuctuructia"/);
+    expect(replacement).toContain('Totally Fake — Imaginary (not found on Spotify)');
+
+    prompts.length = 0;
+    const r2 = repo.createRound(without.id, 'first');
+    await curator.buildRound(r2.id);
+    expect(prompts[0]).not.toContain('LEADS-MARKER');
+    expect(leadCalls).toEqual([withLeads.id]);
+
+    const stats = repo.db.prepare('SELECT id, leads_count, candidates, not_found, duplicates, build_ms FROM rounds ORDER BY id').all() as Array<Record<string, number | null>>;
+    expect(stats[0]).toMatchObject({ leads_count: 7, not_found: 2 });
+    expect(stats[0]!.candidates).toBeGreaterThanOrEqual(4);
+    expect(stats[1]!.leads_count).toBeNull();
+    expect(typeof stats[1]!.build_ms).toBe('number');
+  });
+
+  it('puts every new branch into a test group', async () => {
+    const { repo, actions, queue, user } = setup();
+    const seed = actions.startSeed(user.id, 'cumbia');
+    await queue.drain();
+    // The default setup has no experiment: branches get no group.
+    const round = repo.latestRound(seed.id)!;
+    for (const t of repo.roundTracks(round.id, user.id).slice(0, 4)) repo.setRating(user.id, round.id, t.id, 'up');
+    actions.deeper(user.id, seed.id);
+    await queue.drain();
+    expect(repo.children(seed.id).every((c) => c.variant === null)).toBe(true);
+  });
+});

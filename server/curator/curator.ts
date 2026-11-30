@@ -1,8 +1,11 @@
+import type { ExperimentMode } from '../api-types.js';
 import type { Repo, RoundTrackInput, Thread } from '../db/repo.js';
+import { assignVariant } from '../experiment.js';
+import type { LeadsResult } from '../leads/leads.js';
 import { completeJson, type ChatMessage, type LLMProvider } from '../llm/index.js';
 import { JsonResponseError } from '../llm/json.js';
 import { LLMError } from '../llm/types.js';
-import { findTrack, normalize, trackKey } from '../spotify/match.js';
+import { normalize, searchTrack, trackKey } from '../spotify/match.js';
 import { SpotifyError, type SpotifyApi } from '../spotify/types.js';
 import { label, threadContext } from './context.js';
 import { growPrompt, replacementPrompt, roundPrompt, seedPrompt, SYSTEM_PROMPT } from './prompts.js';
@@ -22,6 +25,16 @@ export interface CuratorDeps {
   roundSize: number;
   seedSize: number;
   log?: (message: string) => void;
+  /** Leads A/B test; omit to run without one (new threads get no group). */
+  experimentMode?: ExperimentMode;
+  /** Looks up real-world connections for threads in the "leads" group. */
+  leadsFor?: (thread: Thread) => Promise<LeadsResult>;
+}
+
+interface PickStats {
+  candidates: number;
+  notFound: number;
+  duplicates: number;
 }
 
 /** An error whose message is fit to show the listener. */
@@ -66,6 +79,11 @@ export class Curator {
     if (!round || round.status === 'ready') return;
     const thread = repo.getThread(round.threadId);
     if (!thread) return;
+    const started = Date.now();
+    const stats: PickStats = { candidates: 0, notFound: 0, duplicates: 0 };
+    let leadsCount: number | null = null;
+    const saveStats = () =>
+      repo.saveRoundStats(roundId, { leadsCount, ...stats, buildMs: Date.now() - started });
 
     try {
       const api = this.deps.spotifyFor(thread.userId);
@@ -90,7 +108,18 @@ export class Curator {
       } else {
         const context = threadContext(repo, thread);
         const existing = repo.children(thread.id).map((c) => c.name).join(', ');
-        firstMessage = roundPrompt(context, round.mode, size, existing);
+        let leads = '';
+        if (thread.variant === 'leads' && this.deps.leadsFor) {
+          try {
+            const found = await this.deps.leadsFor(thread);
+            leads = found.text;
+            leadsCount = found.count;
+          } catch (err) {
+            this.log(`leads lookup failed for thread ${thread.id}: ${String(err)}`);
+            leadsCount = 0;
+          }
+        }
+        firstMessage = roundPrompt(context, round.mode, size, existing, leads);
         const res = await completeJson(llm, { system: SYSTEM_PROMPT, messages: [{ role: 'user', content: firstMessage }] }, RoundResponseSchema);
         picks = res.tracks;
         summary = res.summary;
@@ -100,7 +129,7 @@ export class Curator {
 
       const accepted: RoundTrackInput[] = [];
       const rejected: string[] = [];
-      await this.verify(api, picks, exclude, accepted, rejected, size);
+      await this.verify(api, picks, exclude, accepted, rejected, size, stats);
 
       const conversation: ChatMessage[] = [
         { role: 'user', content: firstMessage },
@@ -115,7 +144,7 @@ export class Curator {
           ReplacementResponseSchema,
         );
         conversation.push({ role: 'user', content: ask }, { role: 'assistant', content: JSON.stringify(res) });
-        await this.verify(api, res.tracks, exclude, accepted, rejected, size);
+        await this.verify(api, res.tracks, exclude, accepted, rejected, size, stats);
       }
 
       if (accepted.length < Math.min(3, size)) {
@@ -127,11 +156,16 @@ export class Curator {
       const fresh = repo.getThread(thread.id)!;
       await this.writePlaylist(api, fresh, roundId, round.number, final);
       repo.updateRound(roundId, { status: 'ready', summary });
-      this.log(`round ${roundId} (${fresh.name} R${round.number}) ready with ${final.length} tracks; ${rejected.length} rejected`);
+      saveStats();
+      this.log(
+        `round ${roundId} (${fresh.name} R${round.number}${thread.variant ? `, ${thread.variant}` : ''}) ready with ${final.length} tracks; ` +
+          `${stats.candidates} checked, ${stats.notFound} not on Spotify, ${stats.duplicates} repeats${leadsCount !== null ? `; ${leadsCount} leads` : ''}`,
+      );
 
       if (branches.length) this.addBranches(fresh, branches, 'deeper');
     } catch (err) {
       repo.updateRound(roundId, { status: 'failed', error: friendlyError(err) });
+      saveStats();
       throw err;
     }
   }
@@ -179,19 +213,26 @@ export class Curator {
     accepted: RoundTrackInput[],
     rejected: string[],
     size: number,
+    stats: PickStats,
   ): Promise<void> {
     const queue = [...picks];
     const worker = async () => {
       while (queue.length && accepted.length < size) {
         const pick = queue.shift()!;
         const name = `${pick.artist} — ${pick.title}`;
-        const found = await findTrack(api, pick.artist, pick.title);
+        stats.candidates++;
+        const { match: found, alternatives } = await searchTrack(api, pick.artist, pick.title);
         if (!found) {
-          rejected.push(`${name} (not found on Spotify)`);
+          stats.notFound++;
+          const hint = alternatives.length
+            ? `; this artist's titles Spotify does have include: ${alternatives.map((a) => `"${a}"`).join(', ')}`
+            : '';
+          rejected.push(`${name} (not found on Spotify${hint})`);
           continue;
         }
         const key = trackKey(found.artists[0] ?? pick.artist, found.name);
         if (exclude.ids.has(found.id) || exclude.keys.has(key)) {
+          stats.duplicates++;
           rejected.push(`${name} (already suggested)`);
           continue;
         }
@@ -259,6 +300,7 @@ export class Curator {
         status,
         description: idea.description,
         rationale: idea.why,
+        variant: this.deps.experimentMode ? assignVariant(repo, parent.userId, this.deps.experimentMode) : null,
       });
       existingNames.add(nameKey);
       created++;

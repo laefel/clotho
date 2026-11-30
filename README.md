@@ -25,7 +25,28 @@ The web app is a remote for the Spotify app on your phone. It shows the threads 
 - **Notes pass down the tree.** A note on *Chicha* ("more organ, less polish") steers every thread below it.
 - **Likes land in your Liked Songs.** A 👍 also saves the song to Spotify's Liked Songs. Un-liking removes it only if Clotho was the one that added it; songs you'd liked before are never touched. Turn this off with `SAVE_LIKES_TO_SPOTIFY=false`.
 - **Each round becomes a private Spotify playlist** named like `Clotho · Chicha › Amazonian originals · R2`. Playback, lock-screen and car controls all work through Spotify itself.
+- **Misses come back with real titles.** When a pick isn't on Spotify, the model is told which titles Spotify does have for that artist, so it can fix a slightly wrong title instead of guessing again.
 - **Branches need evidence.** From a seed, a direction with 2+ likes starts as a thread, and one with a single like is proposed. Deeper in the tree, a branch is proposed only when 2+ liked tracks share something more specific. When you follow a branch, its parent goes *quiet* so the active list stays short.
+
+## Leads test (A/B)
+
+The model knows a lot of music, but less the deeper a thread goes. Clotho can give it real-world **leads** for a round, gathered from the tracks you liked in that thread (or further up its path):
+
+- **MusicBrainz** (no key needed): the track is matched through its ISRC. From that come the label the record came out on, the label's other artists, and band members or collaborators.
+- **Last.fm** (optional, free `LASTFM_API_KEY`): artists that Last.fm listeners also play.
+
+Lookups are cached in SQLite and best-effort: MusicBrainz is called once a second at most, as it asks, and a slow lookup stops at `LEADS_TIMEOUT_MS` rather than holding up the round.
+
+To find out whether leads actually help, each new thread (not seeds) is put into a group, **with leads** or **without**, keeping the two groups even. The **Leads test results** screen compares them:
+
+- liked share, with a 95% range;
+- liked share by round number, to see whether threads improve over a few rounds;
+- how often the model's picks weren't on Spotify;
+- leads per round and round build time.
+
+It shows "too early to tell" until each group has about 40 rated tracks, then runs a two-proportion test. Thread screens don't show the group, so your ratings stay unbiased.
+
+`LEADS_EXPERIMENT` controls this: `ab` (default), `always` (every thread gets leads) or `off`.
 
 ## Try it without any accounts
 
@@ -120,6 +141,8 @@ server/
   llm/                provider interface, registry, Anthropic + OpenAI-compatible, JSON repair
   spotify/            OAuth, API client (auto-refresh, 429 back-off), track matching
   curator/            prompts, thread context builder, agent (rounds, growth), user actions
+  leads/              MusicBrainz + Last.fm lookups for the leads test (cached, rate-limited)
+  experiment.ts       test-group assignment and statistics
   db/                 schema/migrations and the repository (all SQL lives here)
   jobs/queue.ts       SQLite-backed job queue that survives restarts
   player/tracker.ts   early-skip detection

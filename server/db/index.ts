@@ -121,6 +121,22 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (user_id, track_id)
   );
   `,
+  // 3: leads A/B test. ISRCs link Spotify tracks to MusicBrainz; each thread gets a
+  // variant; rounds record how their picks fared; lookups are cached.
+  `
+  ALTER TABLE tracks ADD COLUMN isrc TEXT;
+  ALTER TABLE threads ADD COLUMN variant TEXT;
+  ALTER TABLE rounds ADD COLUMN leads_count INTEGER;
+  ALTER TABLE rounds ADD COLUMN candidates INTEGER;
+  ALTER TABLE rounds ADD COLUMN not_found INTEGER;
+  ALTER TABLE rounds ADD COLUMN duplicates INTEGER;
+  ALTER TABLE rounds ADD COLUMN build_ms INTEGER;
+  CREATE TABLE lead_cache (
+    key TEXT PRIMARY KEY,
+    value TEXT,
+    fetched_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 export function migrate(db: DB): void {

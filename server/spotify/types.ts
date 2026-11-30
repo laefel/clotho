@@ -9,6 +9,8 @@ export interface SpotifyTrack {
   durationMs: number;
   imageUrl?: string;
   url?: string;
+  /** International Standard Recording Code; links the track to MusicBrainz. */
+  isrc?: string;
 }
 
 export interface SpotifyDevice {

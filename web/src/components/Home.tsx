@@ -280,9 +280,14 @@ export function Home({ tree, tab, onNewSeed }: { tree: TreeResponse; tab: 'activ
           )}
 
           {seeds.length > 0 && (
-            <button className="link-btn" onClick={() => go('#/map')}>
-              Paused, dropped and quiet threads are on the map
-            </button>
+            <div className="menu-row">
+              <button className="link-btn" onClick={() => go('#/map')}>
+                Paused and quiet threads are on the map
+              </button>
+              <button className="link-btn" onClick={() => go('#/experiment')}>
+                Leads test results
+              </button>
+            </div>
           )}
         </>
       )}

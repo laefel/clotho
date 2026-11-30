@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, type PlayerDTO } from './api';
 import { AppContext, type AppContextValue } from './context';
+import { ExperimentView } from './components/ExperimentView';
 import { Home } from './components/Home';
 import { Login } from './components/Login';
 import { PlayerBar } from './components/PlayerBar';
@@ -77,6 +78,8 @@ export function App() {
       <div className="app">
         {route.name === 'thread' ? (
           <ThreadView key={route.id} id={route.id} threads={tree.data.threads} />
+        ) : route.name === 'experiment' ? (
+          <ExperimentView />
         ) : (
           <Home tree={tree.data} tab={route.tab} onNewSeed={() => setSeedOpen(true)} />
         )}

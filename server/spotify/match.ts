@@ -98,11 +98,32 @@ function quoteField(value: string): string {
   return value.replace(/"/g, '').trim();
 }
 
+/**
+ * Finds the Spotify recording for an artist/title pair. When there's no match,
+ * also returns that artist's closest titles Spotify did find, so the model can
+ * correct a slightly wrong title instead of guessing again.
+ */
+export async function searchTrack(
+  api: SpotifyApi,
+  artist: string,
+  title: string,
+): Promise<{ match?: SpotifyTrack; alternatives: string[] }> {
+  const strict = `track:"${quoteField(title)}" artist:"${quoteField(primaryArtist(artist))}"`;
+  const strictResults = await api.searchTracks(strict, 10);
+  const first = pickBest(artist, title, strictResults);
+  if (first) return { match: first, alternatives: [] };
+  const loose = `${quoteField(title)} ${quoteField(primaryArtist(artist))}`;
+  const looseResults = await api.searchTracks(loose, 10);
+  const second = pickBest(artist, title, looseResults);
+  if (second) return { match: second, alternatives: [] };
+
+  let byArtist = [...strictResults, ...looseResults].filter((t) => artistMatches(artist, t.artists));
+  if (!byArtist.length) byArtist = (await api.searchTracks(`artist:"${quoteField(primaryArtist(artist))}"`, 10)).filter((t) => artistMatches(artist, t.artists));
+  const alternatives = [...new Set(byArtist.map((t) => t.name))].slice(0, 4);
+  return { alternatives };
+}
+
 /** Finds the Spotify recording for an artist/title pair, or undefined. */
 export async function findTrack(api: SpotifyApi, artist: string, title: string): Promise<SpotifyTrack | undefined> {
-  const strict = `track:"${quoteField(title)}" artist:"${quoteField(primaryArtist(artist))}"`;
-  const first = pickBest(artist, title, await api.searchTracks(strict, 10));
-  if (first) return first;
-  const loose = `${quoteField(title)} ${quoteField(primaryArtist(artist))}`;
-  return pickBest(artist, title, await api.searchTracks(loose, 10));
+  return (await searchTrack(api, artist, title)).match;
 }

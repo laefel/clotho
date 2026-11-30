@@ -29,6 +29,7 @@ interface RawTrack {
     images?: Array<{ url: string; width?: number | null }>;
   };
   external_urls?: { spotify?: string };
+  external_ids?: { isrc?: string };
   type?: string;
 }
 
@@ -47,6 +48,7 @@ export function mapTrack(raw: RawTrack): SpotifyTrack {
     durationMs: raw.duration_ms,
     imageUrl: image?.url,
     url: raw.external_urls?.spotify,
+    isrc: raw.external_ids?.isrc?.toUpperCase(),
   };
 }
 

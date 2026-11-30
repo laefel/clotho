@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ExperimentMode } from './api-types.js';
 
 const bool = z
   .string()
@@ -45,6 +46,10 @@ const EnvSchema = z.object({
   SEED_SIZE: int(20),
   SKIP_DETECTION: bool,
   SAVE_LIKES_TO_SPOTIFY: bool,
+  LEADS_EXPERIMENT: z.enum(['ab', 'always', 'off']).optional(),
+  LASTFM_API_KEY: optionalString,
+  MUSICBRAINZ_CONTACT: optionalString,
+  LEADS_TIMEOUT_MS: int(60_000),
   SKIP_THRESHOLD_SECONDS: int(30),
   JOB_CONCURRENCY: int(2),
 });
@@ -85,6 +90,13 @@ export interface AppConfig {
   jobConcurrency: number;
   /** Mirror 👍 into the user's Spotify Liked Songs. */
   saveLikesToSpotify: boolean;
+  leads: {
+    mode: ExperimentMode;
+    lastfmApiKey?: string;
+    /** Identifies the app to MusicBrainz, as its rules require. */
+    userAgent: string;
+    timeoutMs: number;
+  };
 }
 
 export class ConfigError extends Error {}
@@ -166,5 +178,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     },
     jobConcurrency: Math.max(1, e.JOB_CONCURRENCY),
     saveLikesToSpotify: e.SAVE_LIKES_TO_SPOTIFY ?? true,
+    leads: {
+      mode: e.LEADS_EXPERIMENT ?? 'ab',
+      lastfmApiKey: e.LASTFM_API_KEY,
+      userAgent: `Clotho/0.1 ( ${e.MUSICBRAINZ_CONTACT ?? 'https://github.com/laefel/clotho'} )`,
+      timeoutMs: e.LEADS_TIMEOUT_MS,
+    },
   };
 }

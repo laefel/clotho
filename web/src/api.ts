@@ -1,4 +1,4 @@
-import type { PlayerDTO, RatingValue, ThreadDetail, TreeResponse } from '../../server/api-types';
+import type { ExperimentDTO, PlayerDTO, RatingValue, ThreadDetail, TreeResponse } from '../../server/api-types';
 
 export type * from '../../server/api-types';
 
@@ -33,6 +33,7 @@ export type PlayerCommand = 'pause' | 'resume' | 'next' | 'previous';
 
 export const api = {
   tree: () => request<TreeResponse>('GET', '/api/tree'),
+  experiment: () => request<ExperimentDTO>('GET', '/api/experiment'),
   thread: (id: number) => request<ThreadDetail>('GET', `/api/threads/${id}`),
   startSeed: (prompt: string) => request<{ threadId: number }>('POST', '/api/seeds', { prompt }),
   threadAction: (id: number, action: ThreadAction) => request<{ ok: true }>('POST', `/api/threads/${id}/${action}`),

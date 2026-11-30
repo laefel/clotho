@@ -33,8 +33,20 @@ export interface Thread {
   rationale: string;
   prompt: string | null;
   color: string;
+  /** Leads A/B group; null for seeds and threads from before the test. */
+  variant: Variant | null;
   createdAt: number;
   updatedAt: number;
+}
+
+export type Variant = 'control' | 'leads';
+
+export interface RoundStats {
+  leadsCount: number | null;
+  candidates: number;
+  notFound: number;
+  duplicates: number;
+  buildMs: number;
 }
 
 export interface Round {
@@ -88,6 +100,7 @@ function toThread(r: any): Thread {
     rationale: r.rationale,
     prompt: r.prompt,
     color: r.color,
+    variant: r.variant ?? null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -180,6 +193,7 @@ export class Repo {
     description?: string;
     rationale?: string;
     prompt?: string | null;
+    variant?: Variant | null;
   }): Thread {
     const parent = input.parentId ? this.getThread(input.parentId) : undefined;
     let color = SEED_COLOR;
@@ -194,8 +208,8 @@ export class Repo {
     const t = now();
     const info = this.db
       .prepare(
-        `INSERT INTO threads (user_id, parent_id, root_id, name, kind, status, description, rationale, prompt, color, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO threads (user_id, parent_id, root_id, name, kind, status, description, rationale, prompt, color, variant, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.userId,
@@ -208,6 +222,7 @@ export class Repo {
         input.rationale ?? '',
         input.prompt ?? null,
         color,
+        input.variant ?? null,
         t,
         t,
       );
@@ -398,6 +413,53 @@ export class Repo {
     this.db.prepare(`UPDATE rounds SET ${sets.join(', ')} WHERE id = ?`).run(...values);
   }
 
+  saveRoundStats(id: number, stats: RoundStats): void {
+    this.db
+      .prepare('UPDATE rounds SET leads_count = ?, candidates = ?, not_found = ?, duplicates = ?, build_ms = ? WHERE id = ?')
+      .run(stats.leadsCount, stats.candidates, stats.notFound, stats.duplicates, stats.buildMs, id);
+  }
+
+  /** Liked tracks in these threads' ready rounds, newest first, for lead lookups. */
+  likedTracks(threadIds: number[], userId: number, limit: number): Array<{ id: string; name: string; artist: string; isrc: string | null }> {
+    if (!threadIds.length) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT tr.id, tr.name, tr.artists, tr.isrc, r.thread_id FROM ratings ra
+         JOIN rounds r ON r.id = ra.round_id
+         JOIN tracks tr ON tr.id = ra.track_id
+         WHERE ra.user_id = ? AND ra.value = 'up' AND r.thread_id IN (${threadIds.map(() => '?').join(',')})
+         ORDER BY ra.created_at DESC`,
+      )
+      .all(userId, ...threadIds) as Array<{ id: string; name: string; artists: string; isrc: string | null; thread_id: number }>;
+    // Keep the caller's thread order (own thread first, then nearest ancestors).
+    const order = new Map(threadIds.map((id, i) => [id, i]));
+    rows.sort((a, b) => order.get(a.thread_id)! - order.get(b.thread_id)!);
+    return rows.slice(0, limit).map((r) => ({ id: r.id, name: r.name, artist: (JSON.parse(r.artists) as string[])[0] ?? '', isrc: r.isrc }));
+  }
+
+  variantCounts(userId: number): Record<Variant, number> {
+    const rows = this.db
+      .prepare(`SELECT variant, COUNT(*) AS n FROM threads WHERE user_id = ? AND variant IS NOT NULL GROUP BY variant`)
+      .all(userId) as Array<{ variant: Variant; n: number }>;
+    const out: Record<Variant, number> = { control: 0, leads: 0 };
+    for (const r of rows) out[r.variant] = r.n;
+    return out;
+  }
+
+  cacheGet(key: string, maxAgeMs: number): { hit: boolean; value: unknown } {
+    const r = this.db.prepare('SELECT value, fetched_at FROM lead_cache WHERE key = ?').get(key) as
+      | { value: string | null; fetched_at: number }
+      | undefined;
+    if (!r || Date.now() - r.fetched_at > maxAgeMs) return { hit: false, value: undefined };
+    return { hit: true, value: r.value === null ? null : JSON.parse(r.value) };
+  }
+
+  cacheSet(key: string, value: unknown): void {
+    this.db
+      .prepare('INSERT INTO lead_cache (key, value, fetched_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, fetched_at = excluded.fetched_at')
+      .run(key, value === null || value === undefined ? null : JSON.stringify(value), Date.now());
+  }
+
   findRoundByPlaylistUri(userId: number, uri: string): Round | undefined {
     const r = this.db
       .prepare(`SELECT r.* FROM rounds r JOIN threads t ON t.id = r.thread_id WHERE t.user_id = ? AND r.playlist_uri = ?`)
@@ -428,9 +490,9 @@ export class Repo {
   upsertTrack(t: SpotifyTrack): void {
     this.db
       .prepare(
-        `INSERT INTO tracks (id, uri, name, artists, album, release_date, duration_ms, image_url, url, norm_key)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET image_url = excluded.image_url, url = excluded.url`,
+        `INSERT INTO tracks (id, uri, name, artists, album, release_date, duration_ms, image_url, url, norm_key, isrc)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET image_url = excluded.image_url, url = excluded.url, isrc = COALESCE(excluded.isrc, tracks.isrc)`,
       )
       .run(
         t.id,
@@ -443,6 +505,7 @@ export class Repo {
         t.imageUrl ?? null,
         t.url ?? null,
         trackKey(t.artists[0] ?? '', t.name),
+        t.isrc ?? null,
       );
   }
 

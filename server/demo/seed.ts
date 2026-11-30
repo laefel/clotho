@@ -226,8 +226,11 @@ const ETHIO: Spec = {
   ],
 };
 
+let planted = 0;
+
 function plant(repo: Repo, spotify: DemoSpotify, userId: number, spec: Spec, parent: Thread | null): void {
   const thread = repo.createThread({
+    variant: parent ? (planted++ % 2 ? 'leads' : 'control') : null,
     userId,
     parentId: parent?.id ?? null,
     name: spec.name,

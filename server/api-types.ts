@@ -118,3 +118,32 @@ export interface ApiError {
   error: string;
   message: string;
 }
+
+export type ExperimentMode = 'ab' | 'always' | 'off';
+
+export interface ArmStats {
+  variant: 'control' | 'leads';
+  threads: number;
+  rounds: number;
+  tracks: number;
+  rated: number;
+  liked: number;
+  passed: number;
+  skipped: number;
+  /** liked / rated (skips count as passes). */
+  likeRate: number | null;
+  likeRateCi: [number, number];
+  /** Share of the model's picks that weren't on Spotify. */
+  notFoundRate: number | null;
+  avgLeads: number | null;
+  avgBuildSeconds: number | null;
+  byRound: Array<{ number: number; rated: number; liked: number; likeRate: number | null }>;
+}
+
+export interface ExperimentDTO {
+  mode: ExperimentMode;
+  control: ArmStats;
+  leads: ArmStats;
+  verdict: string;
+  pValue: number | null;
+}

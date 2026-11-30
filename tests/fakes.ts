@@ -39,6 +39,8 @@ export class FakeSpotify implements SpotifyApi {
         (t) => normalize(t.name).includes(normalize(title!)) && t.artists.some((a) => normalize(a).includes(normalize(artist!))),
       );
     }
+    const artistOnly = query.match(/^artist:"([^"]*)"$/);
+    if (artistOnly) return this.catalog.filter((t) => t.artists.some((a) => normalize(a).includes(normalize(artistOnly[1]!)))).slice(0, 10);
     const words = normalize(query).split(' ');
     return this.catalog.filter((t) => words.every((w) => normalize(`${t.name} ${t.artists.join(' ')}`).includes(w))).slice(0, 10);
   }

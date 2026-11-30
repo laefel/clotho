@@ -50,7 +50,13 @@ const MODE_TASK: Record<Exclude<RoundMode, 'seed'>, string> = {
   widen: `Make the next round, but wider: stay connected to this thread while reaching into neighbouring directions (the parent thread, sibling threads and adjacent scenes). About half the round should reach sideways.`,
 };
 
-export function roundPrompt(context: string, mode: Exclude<RoundMode, 'seed'>, size: number, existingChildren: string): string {
+export function roundPrompt(
+  context: string,
+  mode: Exclude<RoundMode, 'seed'>,
+  size: number,
+  existingChildren: string,
+  leads = '',
+): string {
   const branchAsk =
     mode === 'deeper'
       ? `
@@ -61,7 +67,7 @@ Also look at this thread's liked tracks. If at least 2 of them share something m
       ? `, "branches": [{"name": "1 to 4 words", "kind": "one of: ${KINDS}", "description": "one sentence", "why": "one sentence for the listener", "basedOn": ["Artist — Title"]}]`
       : '';
   return `${context}
-
+${leads ? `\n${leads}\n` : ''}
 Task: ${MODE_TASK[mode]}
 Give ${size + 4} tracks; a few may turn out to be unavailable.${branchAsk}
 
@@ -71,7 +77,7 @@ Reply with:
 
 export function replacementPrompt(rejected: string[], count: number, withDirection: boolean): string {
   const direction = withDirection ? ', "direction": "one of the direction labels used above"' : '';
-  return `Some of those couldn't be used (not on Spotify, not an exact match, or already suggested):
+  return `Some of those couldn't be used (not on Spotify, not an exact match, or already suggested). Where Spotify has other titles by the same artist, they're listed; if one of them is the song you meant, use that exact title:
 ${rejected.map((r) => `- ${r}`).join('\n')}
 
 Give ${count} different tracks for the same round, following the same rules and avoiding everything above.

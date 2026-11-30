@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-/** Hash routes: #/ (home), #/map, #/thread/:id */
-export type Route = { name: 'home'; tab: 'active' | 'map' } | { name: 'thread'; id: number };
+/** Hash routes: #/ (home), #/map, #/thread/:id, #/experiment */
+export type Route = { name: 'home'; tab: 'active' | 'map' } | { name: 'thread'; id: number } | { name: 'experiment' };
 
 function parse(hash: string): Route {
   const m = hash.match(/^#\/thread\/(\d+)/);
   if (m) return { name: 'thread', id: Number(m[1]) };
+  if (hash.startsWith('#/experiment')) return { name: 'experiment' };
   return { name: 'home', tab: hash.startsWith('#/map') ? 'map' : 'active' };
 }
 

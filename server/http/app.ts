@@ -12,6 +12,7 @@ import type { Repo, User } from '../db/repo.js';
 import type { SkipTracker } from '../player/tracker.js';
 import { buildAuthorizeUrl, exchangeCode, fetchProfile, missingScopes } from '../spotify/auth.js';
 import type { LibrarySync } from '../spotify/library.js';
+import { experimentStats } from '../experiment.js';
 import { SpotifyError, type SpotifyApi, type SpotifyDevice } from '../spotify/types.js';
 
 export interface AppDeps {
@@ -122,6 +123,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const body: TreeResponse = { user: me(u), threads: repo.summarizeThreads(u.id) };
     return c.json(body);
   });
+
+  api.get('/experiment', (c) => c.json(experimentStats(repo, c.get('user').id, config.leads.mode)));
 
   api.get('/threads/:id', (c) => {
     const u = c.get('user');
