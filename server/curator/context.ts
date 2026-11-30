@@ -6,11 +6,13 @@ export function label(row: Pick<TrackRow, 'artists' | 'name'>): string {
   return `${row.artists[0] ?? 'Unknown'} — ${row.name}`;
 }
 
-export function marker(row: Pick<TrackRow, 'rating' | 'ratingSource'>): string {
+export function marker(row: Pick<TrackRow, 'rating' | 'ratingSource' | 'inLibrary'>): string {
   if (row.rating === 'up') return '+';
   if (row.rating === 'down') return row.ratingSource === 'skip' ? '~' : '-';
-  return '·';
+  return row.inLibrary ? '+' : '·';
 }
+
+const inLibraryNote = (row: Pick<TrackRow, 'inLibrary'>) => (row.inLibrary ? ' (already in their Liked Songs)' : '');
 
 /**
  * Everything the model needs to know about where a thread sits: the seed
@@ -37,12 +39,12 @@ export function threadContext(repo: Repo, thread: Thread): string {
   for (const n of notes) lines.push(`- [on ${n.inherited ? n.threadName : 'this thread'}] "${n.text}"`);
 
   lines.push('');
-  lines.push('History in this thread (+ liked, - passed, ~ skipped early, · not rated yet):');
+  lines.push('History in this thread (+ liked or already in their Liked Songs, - passed, ~ skipped early, · not rated yet):');
   const rounds = repo.listRounds(thread.id).filter((r) => r.status === 'ready');
   if (!rounds.length) lines.push('(no rounds yet)');
   for (const r of rounds) {
     lines.push(`Round ${r.number} (${r.mode})${r.summary ? `: ${r.summary}` : ''}`);
-    for (const row of repo.roundTracks(r.id, thread.userId)) lines.push(`  ${marker(row)} ${label(row)}`);
+    for (const row of repo.roundTracks(r.id, thread.userId)) lines.push(`  ${marker(row)} ${label(row)}${inLibraryNote(row)}`);
   }
 
   // Taste signals from ancestors' rounds (most recent first, capped).
@@ -51,7 +53,7 @@ export function threadContext(repo: Repo, thread: Thread): string {
   for (const a of [...ancestors].reverse()) {
     for (const r of repo.listRounds(a.id).reverse()) {
       for (const row of repo.roundTracks(r.id, thread.userId)) {
-        if (row.rating === 'up' && liked.length < 30) liked.push(`${label(row)} (in ${a.name})`);
+        if ((row.rating === 'up' || (row.inLibrary && !row.rating)) && liked.length < 30) liked.push(`${label(row)} (in ${a.name})`);
         if (row.rating === 'down' && passed.length < 15) passed.push(`${label(row)} (in ${a.name})`);
       }
     }
@@ -61,6 +63,13 @@ export function threadContext(repo: Repo, thread: Thread): string {
     lines.push('Taste from further up the path:');
     for (const l of liked) lines.push(`  + ${l}`);
     for (const p of passed) lines.push(`  - ${p}`);
+  }
+
+  const known = repo.knownLikesFor(thread);
+  if (known.length) {
+    lines.push('');
+    lines.push("Already in their Liked Songs (picked for this path before; a strong sign of taste, never suggest these):");
+    for (const k of known.slice(-40)) lines.push(`  + ${k.artists[0] ?? ''} — ${k.name}${k.inherited ? ` (in ${k.threadName})` : ''}`);
   }
 
   const siblings = thread.parentId === null ? [] : repo.children(thread.parentId).filter((s) => s.id !== thread.id);

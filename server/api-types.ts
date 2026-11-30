@@ -64,6 +64,15 @@ export interface TrackRow {
   direction: string | null;
   rating: RatingValue | null;
   ratingSource: 'tap' | 'skip' | null;
+  /** Was already in the listener's Liked Songs when Clotho suggested it. */
+  inLibrary: boolean;
+}
+
+export interface KnownLikeDTO {
+  name: string;
+  artists: string[];
+  threadName: string;
+  inherited: boolean;
 }
 
 export interface RoundDetail extends RoundBrief {
@@ -90,6 +99,8 @@ export interface ThreadDetail {
   siblings: ThreadSummary[];
   rounds: RoundDetail[];
   notes: NoteDTO[];
+  /** Picks left out of this thread's rounds because they were already liked. */
+  knownLikes: KnownLikeDTO[];
 }
 
 export interface PlayerDTO {
@@ -135,6 +146,8 @@ export interface ArmStats {
   likeRateCi: [number, number];
   /** Share of the model's picks that weren't on Spotify. */
   notFoundRate: number | null;
+  /** Share of the model's picks that were already in the listener's Liked Songs. */
+  alreadyLikedRate: number | null;
   avgLeads: number | null;
   avgBuildSeconds: number | null;
   byRound: Array<{ number: number; rated: number; liked: number; likeRate: number | null }>;

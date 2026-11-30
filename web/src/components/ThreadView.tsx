@@ -26,6 +26,7 @@ function TrackList({ round, color, onRate }: { round: RoundDetail; color: string
                 {t.why && <span style={{ fontSize: 13, color: 'var(--faint)', marginTop: 2 }}>{t.why}</span>}
                 {now && <span style={{ fontSize: 12, fontWeight: 700, marginTop: 4 }}>Playing now</span>}
                 {down && t.ratingSource === 'skip' && <span className="tiny">Skipped early, counted as a pass</span>}
+                {t.inLibrary && <span className="tiny" style={{ fontWeight: 700 }}>Already in your Liked Songs</span>}
               </span>
             </button>
             <div className="thumbs">
@@ -344,6 +345,27 @@ export function ThreadView({ id, threads }: { id: number; threads: ThreadSummary
           </span>
           {round.error && round.status === 'ready' && <span className="tiny">{round.error}</span>}
           <TrackList round={round} color={color} onRate={rate} />
+        </div>
+      )}
+
+      {data.knownLikes.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <h2 className="section-title">Already in your Liked Songs ({data.knownLikes.length})</h2>
+          <span className="small">
+            Clotho picked these for this path, found you already love them, and left them out of the rounds. They count as likes and
+            steer what comes next.
+          </span>
+          <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {data.knownLikes.map((k, i) => (
+              <li key={i} style={{ display: 'flex', flexDirection: 'column' }}>
+                <span style={{ fontWeight: 700, fontSize: 15 }}>{k.name}</span>
+                <span className="tiny">
+                  {k.artists.join(', ')}
+                  {k.inherited ? ` · found in ${k.threadName}` : ''}
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 

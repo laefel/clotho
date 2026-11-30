@@ -25,6 +25,7 @@ The web app is a remote for the Spotify app on your phone. It shows the threads 
 - **Notes pass down the tree.** A note on *Chicha* ("more organ, less polish") steers every thread below it.
 - **Likes land in your Liked Songs.** A 👍 also saves the song to Spotify's Liked Songs. Un-liking removes it only if Clotho was the one that added it; songs you'd liked before are never touched. Turn this off with `SAVE_LIKES_TO_SPOTIFY=false`.
 - **Each round becomes a private Spotify playlist** named like `Clotho · Chicha › Amazonian originals · R2`. Playback, lock-screen and car controls all work through Spotify itself.
+- **Songs you already love are a signal, not a pick.** Each round checks its picks against your Liked Songs in one batched call. Hits are left out of the round, and the model is told they're already liked (a good sign; find something new). They count as likes from then on: in later rounds' context, toward branch proposals, and as starting points for leads. Older rounds are checked once, so tracks there that you'd liked before get marked too.
 - **Misses come back with real titles.** When a pick isn't on Spotify, the model is told which titles Spotify does have for that artist, so it can fix a slightly wrong title instead of guessing again.
 - **Branches need evidence.** From a seed, a direction with 2+ likes starts as a thread, and one with a single like is proposed. Deeper in the tree, a branch is proposed only when 2+ liked tracks share something more specific. When you follow a branch, its parent goes *quiet* so the active list stays short.
 

@@ -1,4 +1,5 @@
 import type {
+  KnownLikeDTO,
   NoteDTO,
   RatingValue,
   RoundBrief,
@@ -46,6 +47,7 @@ export interface RoundStats {
   candidates: number;
   notFound: number;
   duplicates: number;
+  alreadyLiked: number;
   buildMs: number;
 }
 
@@ -78,6 +80,8 @@ export interface RoundTrackInput {
   track: SpotifyTrack;
   why: string;
   direction?: string | null;
+  /** false when checked against Liked Songs and not there; omit when unknown. */
+  inLibrary?: boolean;
 }
 
 /** Colours for top-level branches; descendants inherit their branch's colour. */
@@ -415,26 +419,41 @@ export class Repo {
 
   saveRoundStats(id: number, stats: RoundStats): void {
     this.db
-      .prepare('UPDATE rounds SET leads_count = ?, candidates = ?, not_found = ?, duplicates = ?, build_ms = ? WHERE id = ?')
-      .run(stats.leadsCount, stats.candidates, stats.notFound, stats.duplicates, stats.buildMs, id);
+      .prepare('UPDATE rounds SET leads_count = ?, candidates = ?, not_found = ?, duplicates = ?, already_liked = ?, build_ms = ? WHERE id = ?')
+      .run(stats.leadsCount, stats.candidates, stats.notFound, stats.duplicates, stats.alreadyLiked, stats.buildMs, id);
   }
 
   /** Liked tracks in these threads' ready rounds, newest first, for lead lookups. */
   likedTracks(threadIds: number[], userId: number, limit: number): Array<{ id: string; name: string; artist: string; isrc: string | null }> {
     if (!threadIds.length) return [];
+    const ids = threadIds.map(() => '?').join(',');
     const rows = this.db
       .prepare(
-        `SELECT tr.id, tr.name, tr.artists, tr.isrc, r.thread_id FROM ratings ra
-         JOIN rounds r ON r.id = ra.round_id
-         JOIN tracks tr ON tr.id = ra.track_id
-         WHERE ra.user_id = ? AND ra.value = 'up' AND r.thread_id IN (${threadIds.map(() => '?').join(',')})
-         ORDER BY ra.created_at DESC`,
+        `SELECT * FROM (
+           SELECT tr.id, tr.name, tr.artists, tr.isrc, r.thread_id, ra.created_at AS at FROM ratings ra
+           JOIN rounds r ON r.id = ra.round_id
+           JOIN tracks tr ON tr.id = ra.track_id
+           WHERE ra.user_id = ? AND ra.value = 'up' AND r.thread_id IN (${ids})
+           UNION
+           SELECT tr.id, tr.name, tr.artists, tr.isrc, k.thread_id, k.created_at AS at FROM known_likes k
+           JOIN tracks tr ON tr.id = k.track_id
+           WHERE k.user_id = ? AND k.thread_id IN (${ids})
+           UNION
+           SELECT tr.id, tr.name, tr.artists, tr.isrc, r.thread_id, r.created_at AS at FROM round_tracks rt
+           JOIN rounds r ON r.id = rt.round_id
+           JOIN tracks tr ON tr.id = rt.track_id
+           WHERE rt.in_library = 1 AND r.thread_id IN (${ids})
+         ) ORDER BY at DESC`,
       )
-      .all(userId, ...threadIds) as Array<{ id: string; name: string; artists: string; isrc: string | null; thread_id: number }>;
+      .all(userId, ...threadIds, userId, ...threadIds, ...threadIds) as Array<{ id: string; name: string; artists: string; isrc: string | null; thread_id: number }>;
     // Keep the caller's thread order (own thread first, then nearest ancestors).
     const order = new Map(threadIds.map((id, i) => [id, i]));
     rows.sort((a, b) => order.get(a.thread_id)! - order.get(b.thread_id)!);
-    return rows.slice(0, limit).map((r) => ({ id: r.id, name: r.name, artist: (JSON.parse(r.artists) as string[])[0] ?? '', isrc: r.isrc }));
+    const seen = new Set<string>();
+    return rows
+      .filter((r) => !seen.has(r.id) && seen.add(r.id))
+      .slice(0, limit)
+      .map((r) => ({ id: r.id, name: r.name, artist: (JSON.parse(r.artists) as string[])[0] ?? '', isrc: r.isrc }));
   }
 
   variantCounts(userId: number): Record<Variant, number> {
@@ -512,10 +531,12 @@ export class Repo {
   setRoundTracks(roundId: number, items: RoundTrackInput[]): void {
     this.db.transaction(() => {
       this.db.prepare('DELETE FROM round_tracks WHERE round_id = ?').run(roundId);
-      const insert = this.db.prepare('INSERT INTO round_tracks (round_id, track_id, position, why, direction) VALUES (?, ?, ?, ?, ?)');
+      const insert = this.db.prepare(
+        'INSERT INTO round_tracks (round_id, track_id, position, why, direction, in_library) VALUES (?, ?, ?, ?, ?, ?)',
+      );
       items.forEach((item, i) => {
         this.upsertTrack(item.track);
-        insert.run(roundId, item.track.id, i, item.why, item.direction ?? null);
+        insert.run(roundId, item.track.id, i, item.why, item.direction ?? null, item.inLibrary === undefined ? null : item.inLibrary ? 1 : 0);
       });
     })();
   }
@@ -523,7 +544,7 @@ export class Repo {
   roundTracks(roundId: number, userId: number): TrackRow[] {
     const rows = this.db
       .prepare(
-        `SELECT rt.position, rt.why, rt.direction, tr.*, ra.value AS rating, ra.source AS rating_source
+        `SELECT rt.position, rt.why, rt.direction, rt.in_library, tr.*, ra.value AS rating, ra.source AS rating_source
          FROM round_tracks rt
          JOIN tracks tr ON tr.id = rt.track_id
          LEFT JOIN ratings ra ON ra.round_id = rt.round_id AND ra.track_id = rt.track_id AND ra.user_id = ?
@@ -544,6 +565,7 @@ export class Repo {
       direction: r.direction,
       rating: r.rating ?? null,
       ratingSource: r.rating_source ?? null,
+      inLibrary: r.in_library === 1,
     }));
   }
 
@@ -570,9 +592,11 @@ export class Repo {
          JOIN tracks tr ON tr.id = rt.track_id
          JOIN rounds r ON r.id = rt.round_id
          JOIN threads t ON t.id = r.thread_id
-         WHERE t.user_id = ?`,
+         WHERE t.user_id = ?
+         UNION
+         SELECT tr.id, tr.norm_key FROM known_likes k JOIN tracks tr ON tr.id = k.track_id WHERE k.user_id = ?`,
       )
-      .all(userId) as Array<{ id: string; norm_key: string }>;
+      .all(userId, userId) as Array<{ id: string; norm_key: string }>;
     return { ids: new Set(rows.map((r) => r.id)), keys: new Set(rows.map((r) => r.norm_key)) };
   }
 
@@ -626,6 +650,59 @@ export class Repo {
   }
 
   // Liked Songs ----------------------------------------------------------------
+
+  /** A pick that was already in the listener's Liked Songs: left out of the round, kept as a like. */
+  addKnownLike(userId: number, threadId: number, roundId: number | null, track: SpotifyTrack, direction?: string | null): void {
+    this.upsertTrack(track);
+    this.db
+      .prepare('INSERT OR IGNORE INTO known_likes (user_id, thread_id, round_id, track_id, direction, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(userId, threadId, roundId, track.id, direction ?? null, now());
+  }
+
+  /** Known likes on these threads, with the thread they were found in. */
+  knownLikes(threadIds: number[]): Array<{ threadId: number; name: string; artists: string[]; direction: string | null }> {
+    if (!threadIds.length) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT k.thread_id, k.direction, tr.name, tr.artists FROM known_likes k JOIN tracks tr ON tr.id = k.track_id
+         WHERE k.thread_id IN (${threadIds.map(() => '?').join(',')}) ORDER BY k.created_at`,
+      )
+      .all(...threadIds) as Array<{ thread_id: number; direction: string | null; name: string; artists: string }>;
+    return rows.map((r) => ({ threadId: r.thread_id, name: r.name, artists: JSON.parse(r.artists), direction: r.direction }));
+  }
+
+  knownLikesFor(thread: Thread): KnownLikeDTO[] {
+    const chain = [...this.ancestors(thread), thread];
+    const names = new Map(chain.map((t) => [t.id, t.name]));
+    return this.knownLikes(chain.map((t) => t.id)).map((k) => ({
+      name: k.name,
+      artists: k.artists,
+      threadName: names.get(k.threadId) ?? '',
+      inherited: k.threadId !== thread.id,
+    }));
+  }
+
+  /** Round tracks in these threads not yet checked against Liked Songs. */
+  uncheckedRoundTracks(threadIds: number[]): Array<{ roundId: number; trackId: string; uri: string }> {
+    if (!threadIds.length) return [];
+    return (
+      this.db
+        .prepare(
+          `SELECT rt.round_id, rt.track_id, tr.uri FROM round_tracks rt
+           JOIN rounds r ON r.id = rt.round_id JOIN tracks tr ON tr.id = rt.track_id
+           WHERE rt.in_library IS NULL AND r.thread_id IN (${threadIds.map(() => '?').join(',')})`,
+        )
+        .all(...threadIds) as Array<{ round_id: number; track_id: string; uri: string }>
+    ).map((r) => ({ roundId: r.round_id, trackId: r.track_id, uri: r.uri }));
+  }
+
+  setInLibrary(roundId: number, trackId: string, inLibrary: boolean): void {
+    this.db.prepare('UPDATE round_tracks SET in_library = ? WHERE round_id = ? AND track_id = ?').run(inLibrary ? 1 : 0, roundId, trackId);
+  }
+
+  isLibrarySave(userId: number, trackId: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM library_saves WHERE user_id = ? AND track_id = ?').get(userId, trackId);
+  }
 
   recordLibrarySave(userId: number, trackId: string): void {
     this.db.prepare('INSERT OR IGNORE INTO library_saves (user_id, track_id, created_at) VALUES (?, ?, ?)').run(userId, trackId, now());

@@ -12,6 +12,7 @@ import type { Repo, User } from '../db/repo.js';
 import type { SkipTracker } from '../player/tracker.js';
 import { buildAuthorizeUrl, exchangeCode, fetchProfile, missingScopes } from '../spotify/auth.js';
 import type { LibrarySync } from '../spotify/library.js';
+import { flagLibraryTracks } from '../spotify/libraryFlags.js';
 import { experimentStats } from '../experiment.js';
 import { SpotifyError, type SpotifyApi, type SpotifyDevice } from '../spotify/types.js';
 
@@ -142,7 +143,12 @@ export function createApp(deps: AppDeps): Hono<Env> {
         .reverse()
         .map((r) => repo.roundDetail(r, u.id)),
       notes: repo.notesFor(t),
+      knownLikes: repo.knownLikesFor(t),
     };
+    // Mark older tracks that were already in Liked Songs; the next refresh shows them.
+    if (repo.uncheckedRoundTracks([t.id]).length) {
+      flagLibraryTracks(repo, deps.spotifyFor(u.id), u.id, [t.id]).catch((err) => console.log(`[library] flagging failed: ${String(err)}`));
+    }
     return c.json(body);
   });
 

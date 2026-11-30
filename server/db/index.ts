@@ -137,6 +137,22 @@ const MIGRATIONS: string[] = [
     fetched_at INTEGER NOT NULL
   );
   `,
+  // 4: songs already in the listener's Liked Songs. Picks found there are left out
+  // of rounds but remembered as likes; tracks in older rounds get a flag.
+  `
+  ALTER TABLE round_tracks ADD COLUMN in_library INTEGER;
+  ALTER TABLE rounds ADD COLUMN already_liked INTEGER;
+  CREATE TABLE known_likes (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    round_id INTEGER,
+    track_id TEXT NOT NULL REFERENCES tracks(id),
+    direction TEXT,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, track_id)
+  );
+  CREATE INDEX known_likes_thread ON known_likes(thread_id);
+  `,
 ];
 
 export function migrate(db: DB): void {

@@ -331,3 +331,60 @@ describe('leads experiment in the curator', () => {
     expect(repo.children(seed.id).every((c) => c.variant === null)).toBe(true);
   });
 });
+
+describe('songs already in Liked Songs', () => {
+  it('leaves them out of rounds, tells the model why, and counts them as likes', async () => {
+    const { repo, actions, queue, user, spotify, llm } = setup();
+    // The listener already loves two of the seed picks.
+    const mirlos = catalog.find((t) => t.name.startsWith('La Danza de los Mirlos'))!;
+    const juaneco = catalog.find((t) => t.name === 'Vacilando Con Ayahuasca')!;
+    spotify.library.add(mirlos.uri);
+    spotify.library.add(juaneco.uri);
+
+    const seed = actions.startSeed(user.id, 'cumbia');
+    await queue.drain();
+    const round = repo.latestRound(seed.id)!;
+    const names = repo.roundTracks(round.id, user.id).map((t) => t.name);
+    expect(names).not.toContain(mirlos.name);
+    expect(names).not.toContain(juaneco.name);
+    expect(repo.knownLikes([seed.id]).map((k) => k.name).sort()).toEqual([juaneco.name, mirlos.name].sort());
+    const replacementAsk = llm.calls.map((c) => c.messages.at(-1)!.content).find((m) => m.includes("couldn't be used"))!;
+    expect(replacementAsk).toContain('Los Mirlos — La Danza de los Mirlos (Cumbia de los Pajaritos) (already in their Liked Songs');
+    const stats = repo.db.prepare('SELECT already_liked FROM rounds WHERE id = ?').get(round.id) as { already_liked: number };
+    expect(stats.already_liked).toBe(2);
+
+    // With no taps at all, the two known likes are enough to grow a Chicha thread.
+    actions.deeper(user.id, seed.id);
+    await queue.drain();
+    const growAsk = llm.calls.map((c) => c.messages.at(-1)!.content).find((m) => m.includes('Propose threads'))!;
+    expect(growAsk).toContain('(already in their Liked Songs; left out of the round)');
+    const chicha = repo.children(seed.id).find((c) => c.name === 'Chicha')!;
+    expect(chicha.status).toBe('active');
+
+    // The branch's context lists them as taste, and they're never suggested again.
+    const firstAsk = llm.calls.map((c) => c.messages[0]!.content).find((m) => m.includes('This thread: Chicha'))!;
+    expect(firstAsk).toContain('Already in their Liked Songs');
+    expect(firstAsk).toContain('+ Juaneco Y Su Combo — Vacilando Con Ayahuasca (in Cumbia)');
+    expect(repo.suggestedSet(user.id).ids.has(mirlos.id)).toBe(true);
+  });
+
+  it('flags tracks in older rounds, but not ones Clotho itself saved after a like', async () => {
+    const { repo, user, spotify } = setup();
+    const { flagLibraryTracks } = await import('../server/spotify/libraryFlags.js');
+    const seed = repo.createThread({ userId: user.id, parentId: null, name: 'Jazz-Funk', kind: 'Seed', status: 'seed' });
+    const round = repo.createRound(seed.id, 'seed');
+    const [a, b, c] = catalog.slice(0, 3) as [typeof catalog[0], typeof catalog[0], typeof catalog[0]];
+    repo.setRoundTracks(round.id, [a, b, c].map((track) => ({ track, why: '' })));
+    repo.updateRound(round.id, { status: 'ready' });
+    spotify.library.add(a.uri); // liked long ago
+    spotify.library.add(b.uri); // saved by Clotho after a 👍
+    repo.recordLibrarySave(user.id, b.id);
+
+    expect(await flagLibraryTracks(repo, spotify, user.id, [seed.id])).toBe(1);
+    const rows = repo.roundTracks(round.id, user.id);
+    expect(rows.map((r) => r.inLibrary)).toEqual([true, false, false]);
+    expect(threadContext(repo, seed)).toContain(`+ Los Mirlos — ${a.name} (already in their Liked Songs)`);
+    // Already checked: nothing more to do.
+    expect(await flagLibraryTracks(repo, spotify, user.id, [seed.id])).toBe(0);
+  });
+});

@@ -144,7 +144,7 @@ describe('experiment', () => {
         const tracks = Array.from({ length: roundSize }, (_, i) => catalogTrack(`A${i}`, `${variant}-${r.id}-${i}`));
         repo.setRoundTracks(r.id, tracks.map((track) => ({ track, why: '' })));
         repo.updateRound(r.id, { status: 'ready' });
-        repo.saveRoundStats(r.id, { leadsCount: variant === 'leads' ? 10 : null, candidates: 16, notFound: variant === 'leads' ? 1 : 4, duplicates: 0, buildMs: 30_000 });
+        repo.saveRoundStats(r.id, { leadsCount: variant === 'leads' ? 10 : null, candidates: 16, notFound: variant === 'leads' ? 1 : 4, duplicates: 0, alreadyLiked: 0, buildMs: 30_000 });
         tracks.forEach((tr, i) => repo.setRating(user.id, r.id, tr.id, i < liked ? 'up' : 'down', i === roundSize - 1 && i >= liked ? 'skip' : 'tap'));
       });
     };

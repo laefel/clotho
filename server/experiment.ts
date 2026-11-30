@@ -50,6 +50,7 @@ export function experimentStats(repo: Repo, userId: number, mode: ExperimentMode
     .prepare(
       `SELECT t.variant AS variant, r.id AS round_id, r.number AS number,
               r.leads_count AS leads_count, r.candidates AS candidates, r.not_found AS not_found, r.build_ms AS build_ms,
+              r.already_liked AS already_liked,
               SUM(CASE WHEN ra.value = 'up' THEN 1 ELSE 0 END) AS liked,
               SUM(CASE WHEN ra.value = 'down' AND ra.source = 'tap' THEN 1 ELSE 0 END) AS passed,
               SUM(CASE WHEN ra.value = 'down' AND ra.source = 'skip' THEN 1 ELSE 0 END) AS skipped,
@@ -68,6 +69,7 @@ export function experimentStats(repo: Repo, userId: number, mode: ExperimentMode
     leads_count: number | null;
     candidates: number | null;
     not_found: number | null;
+    already_liked: number | null;
     build_ms: number | null;
     liked: number;
     passed: number;
@@ -84,6 +86,7 @@ export function experimentStats(repo: Repo, userId: number, mode: ExperimentMode
     const rated = liked + passed + skipped;
     const candidates = mine.reduce((s, r) => s + (r.candidates ?? 0), 0);
     const notFound = mine.reduce((s, r) => s + (r.not_found ?? 0), 0);
+    const alreadyLiked = mine.reduce((s, r) => s + (r.already_liked ?? 0), 0);
     const withLeads = mine.filter((r) => r.leads_count !== null);
     const timed = mine.filter((r) => r.build_ms !== null);
     const byNumber = new Map<number, { liked: number; rated: number }>();
@@ -106,6 +109,7 @@ export function experimentStats(repo: Repo, userId: number, mode: ExperimentMode
       likeRate: rated ? liked / rated : null,
       likeRateCi: wilson(liked, rated),
       notFoundRate: candidates ? notFound / candidates : null,
+      alreadyLikedRate: candidates ? alreadyLiked / candidates : null,
       avgLeads: withLeads.length ? withLeads.reduce((s, r) => s + (r.leads_count ?? 0), 0) / withLeads.length : null,
       avgBuildSeconds: timed.length ? timed.reduce((s, r) => s + (r.build_ms ?? 0), 0) / timed.length / 1000 : null,
       byRound: [...byNumber.entries()]

@@ -18,6 +18,7 @@ import { SkipTracker } from '../player/tracker.js';
 import { LibrarySync } from '../spotify/library.js';
 import { SPOTIFY_SCOPES } from '../spotify/auth.js';
 import { DemoLLM, DemoSpotify } from './fakes.js';
+import { findDemo } from './catalog.js';
 import { plantDemoTree } from './seed.js';
 
 const port = Number(process.env.PORT ?? 3000);
@@ -42,6 +43,10 @@ const user = repo.upsertUser('demo', 'Demo listener', {
   scope: SPOTIFY_SCOPES.join(' '),
 });
 plantDemoTree(repo, spotify, user.id);
+// Pretend the listener already loved a couple of these before Clotho.
+for (const [artist, title] of [['Celso Piña', 'Cumbia sobre el Río'], ['Mulatu Astatke', 'Yèkèrmo Sèw'], ['Chicha Libre', 'Rica Chicha']] as const) {
+  void spotify.saveToLibrary([findDemo(artist, title).uri]);
+}
 
 const curator = new Curator({
   repo,

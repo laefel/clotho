@@ -25,6 +25,7 @@ function ArmCard({ title, arm, color }: { title: string; arm: ArmStats; color: s
     ['Rounds', String(arm.rounds)],
     ['Rated tracks', `${arm.rated} of ${arm.tracks}`],
     ['Picks not on Spotify', pct(arm.notFoundRate)],
+    ['Picks you already liked', pct(arm.alreadyLikedRate)],
     ['Leads per round', arm.avgLeads === null ? '—' : arm.avgLeads.toFixed(1)],
     ['Round build time', arm.avgBuildSeconds === null ? '—' : `${Math.round(arm.avgBuildSeconds)} s`],
   ];

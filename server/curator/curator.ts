@@ -5,8 +5,9 @@ import type { LeadsResult } from '../leads/leads.js';
 import { completeJson, type ChatMessage, type LLMProvider } from '../llm/index.js';
 import { JsonResponseError } from '../llm/json.js';
 import { LLMError } from '../llm/types.js';
+import { canReadLibrary, flagLibraryTracks } from '../spotify/libraryFlags.js';
 import { normalize, searchTrack, trackKey } from '../spotify/match.js';
-import { SpotifyError, type SpotifyApi } from '../spotify/types.js';
+import { SpotifyError, type SpotifyApi, type SpotifyTrack } from '../spotify/types.js';
 import { label, threadContext } from './context.js';
 import { growPrompt, replacementPrompt, roundPrompt, seedPrompt, SYSTEM_PROMPT } from './prompts.js';
 import {
@@ -35,6 +36,14 @@ interface PickStats {
   candidates: number;
   notFound: number;
   duplicates: number;
+  alreadyLiked: number;
+}
+
+/** Per-round state for checking picks against the listener's Liked Songs. */
+interface LibraryCheck {
+  enabled: boolean;
+  /** Picks found already liked, to record as known likes. */
+  found: Array<{ track: SpotifyTrack; direction: string | null }>;
 }
 
 /** An error whose message is fit to show the listener. */
@@ -80,7 +89,7 @@ export class Curator {
     const thread = repo.getThread(round.threadId);
     if (!thread) return;
     const started = Date.now();
-    const stats: PickStats = { candidates: 0, notFound: 0, duplicates: 0 };
+    const stats: PickStats = { candidates: 0, notFound: 0, duplicates: 0, alreadyLiked: 0 };
     let leadsCount: number | null = null;
     const saveStats = () =>
       repo.saveRoundStats(roundId, { leadsCount, ...stats, buildMs: Date.now() - started });
@@ -88,6 +97,8 @@ export class Curator {
     try {
       const api = this.deps.spotifyFor(thread.userId);
       repo.setRoundTracks(roundId, []); // a retried round starts clean
+      const library: LibraryCheck = { enabled: canReadLibrary(repo, thread.userId), found: [] };
+      if (library.enabled) await this.flagPath(api, thread);
       const exclude = repo.suggestedSet(thread.userId);
       const isSeed = round.mode === 'seed';
       const size = isSeed ? this.deps.seedSize : this.deps.roundSize;
@@ -129,7 +140,7 @@ export class Curator {
 
       const accepted: RoundTrackInput[] = [];
       const rejected: string[] = [];
-      await this.verify(api, picks, exclude, accepted, rejected, size, stats);
+      await this.verify(api, picks, exclude, accepted, rejected, size, stats, library);
 
       const conversation: ChatMessage[] = [
         { role: 'user', content: firstMessage },
@@ -144,9 +155,10 @@ export class Curator {
           ReplacementResponseSchema,
         );
         conversation.push({ role: 'user', content: ask }, { role: 'assistant', content: JSON.stringify(res) });
-        await this.verify(api, res.tracks, exclude, accepted, rejected, size, stats);
+        await this.verify(api, res.tracks, exclude, accepted, rejected, size, stats, library);
       }
 
+      for (const k of library.found) repo.addKnownLike(thread.userId, thread.id, roundId, k.track, k.direction);
       if (accepted.length < Math.min(3, size)) {
         throw new CuratorError(`Only ${accepted.length} of the suggested tracks could be found on Spotify. Try again.`);
       }
@@ -159,7 +171,8 @@ export class Curator {
       saveStats();
       this.log(
         `round ${roundId} (${fresh.name} R${round.number}${thread.variant ? `, ${thread.variant}` : ''}) ready with ${final.length} tracks; ` +
-          `${stats.candidates} checked, ${stats.notFound} not on Spotify, ${stats.duplicates} repeats${leadsCount !== null ? `; ${leadsCount} leads` : ''}`,
+          `${stats.candidates} checked, ${stats.notFound} not on Spotify, ${stats.duplicates} repeats, ${stats.alreadyLiked} already liked` +
+          `${leadsCount !== null ? `; ${leadsCount} leads` : ''}`,
       );
 
       if (branches.length) this.addBranches(fresh, branches, 'deeper');
@@ -176,15 +189,23 @@ export class Curator {
     const thread = repo.getThread(threadId);
     if (!thread) return;
 
+    if (canReadLibrary(repo, thread.userId)) await this.flagPath(this.deps.spotifyFor(thread.userId), thread);
     const groups = new Map<string, string[]>();
     let likes = 0;
     for (const round of repo.listRounds(thread.id).filter((r) => r.status === 'ready')) {
       for (const row of repo.roundTracks(round.id, thread.userId)) {
         const dir = row.direction ?? 'Other';
-        const mark = row.rating === 'up' ? '+' : row.rating === 'down' ? (row.ratingSource === 'skip' ? '~' : '-') : '·';
-        if (row.rating === 'up') likes++;
-        groups.set(dir, [...(groups.get(dir) ?? []), `  ${mark} ${label(row)}`]);
+        const liked = row.rating === 'up' || (row.inLibrary && !row.rating);
+        const mark = liked ? '+' : row.rating === 'down' ? (row.ratingSource === 'skip' ? '~' : '-') : '·';
+        if (liked) likes++;
+        const note = row.inLibrary ? ' (already in their Liked Songs)' : '';
+        groups.set(dir, [...(groups.get(dir) ?? []), `  ${mark} ${label(row)}${note}`]);
       }
+    }
+    for (const k of repo.knownLikes([thread.id])) {
+      const dir = k.direction ?? 'Other';
+      likes++;
+      groups.set(dir, [...(groups.get(dir) ?? []), `  + ${k.artists[0] ?? ''} — ${k.name} (already in their Liked Songs; left out of the round)`]);
     }
     if (!likes) throw new CuratorError('Like a few tracks first, so there is something to grow from.');
 
@@ -214,10 +235,12 @@ export class Curator {
     rejected: string[],
     size: number,
     stats: PickStats,
+    library: LibraryCheck = { enabled: false, found: [] },
   ): Promise<void> {
     const queue = [...picks];
+    const matched: RoundTrackInput[] = [];
     const worker = async () => {
-      while (queue.length && accepted.length < size) {
+      while (queue.length && accepted.length + matched.length < size) {
         const pick = queue.shift()!;
         const name = `${pick.artist} — ${pick.title}`;
         stats.candidates++;
@@ -238,10 +261,42 @@ export class Curator {
         }
         exclude.ids.add(found.id);
         exclude.keys.add(key);
-        if (accepted.length < size) accepted.push({ track: found, why: pick.why, direction: pick.direction ?? null });
+        matched.push({ track: found, why: pick.why, direction: pick.direction ?? null });
       }
     };
     await Promise.all(Array.from({ length: SEARCH_CONCURRENCY }, worker));
+
+    // One batched check: picks already in Liked Songs are a good sign, not a discovery.
+    let inLibrary: boolean[] = [];
+    if (library.enabled && matched.length) {
+      try {
+        inLibrary = await api.libraryContains(matched.map((m) => m.track.uri));
+      } catch (err) {
+        library.enabled = false;
+        this.log(`Liked Songs check failed, skipping it: ${String(err)}`);
+      }
+    }
+    matched.forEach((m, i) => {
+      if (inLibrary[i]) {
+        stats.alreadyLiked++;
+        library.found.push({ track: m.track, direction: m.direction ?? null });
+        rejected.push(
+          `${m.track.artists[0] ?? ''} — ${m.track.name} (already in their Liked Songs: a good sign this direction fits, but they know it, so find something they don't)`,
+        );
+      } else if (accepted.length < size) {
+        accepted.push({ ...m, inLibrary: library.enabled ? false : undefined });
+      }
+    });
+  }
+
+  /** Flags already-liked tracks in older rounds along this thread's path. */
+  private async flagPath(api: SpotifyApi, thread: Thread): Promise<void> {
+    try {
+      const n = await flagLibraryTracks(this.deps.repo, api, thread.userId, [thread.id, ...this.deps.repo.ancestors(thread).map((a) => a.id)]);
+      if (n) this.log(`flagged ${n} older track(s) already in Liked Songs on ${thread.name}'s path`);
+    } catch (err) {
+      this.log(`Liked Songs backfill failed: ${String(err)}`);
+    }
   }
 
   private async writePlaylist(api: SpotifyApi, thread: Thread, roundId: number, number: number, tracks: RoundTrackInput[]) {
@@ -274,9 +329,10 @@ export class Curator {
     const likedLabels = new Set<string>();
     for (const round of repo.listRounds(parent.id)) {
       for (const row of repo.roundTracks(round.id, parent.userId)) {
-        if (row.rating === 'up') likedLabels.add(normalizeLabel(label(row)));
+        if (row.rating === 'up' || (row.inLibrary && !row.rating)) likedLabels.add(normalizeLabel(label(row)));
       }
     }
+    for (const k of repo.knownLikes([parent.id])) likedLabels.add(normalizeLabel(`${k.artists[0] ?? ''} — ${k.name}`));
     const existingNames = new Set(repo.children(parent.id).map((c) => normalize(c.name)));
     let created = 0;
     const limit = origin === 'grow' ? 5 : 2;
